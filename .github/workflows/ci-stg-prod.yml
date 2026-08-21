@@ -107,7 +107,7 @@ jobs:
           path: <your-gitops-repo>
           fetch-depth: 1
       - name: Update Image Version
-        uses: fjogeleit/yaml-update-action@v0.13.2
+        uses: fjogeleit/yaml-update-action@v0.17.0
         with:
           valueFile: 'backend-belajar-lintas-candice/overlays/staging/patches/deployment-api-patch.yaml'
           repository: <your-org>/<your-gitops-repo>
@@ -144,7 +144,7 @@ jobs:
           path: <your-gitops-repo>
           fetch-depth: 1
       - name: Update Image Version
-        uses: fjogeleit/yaml-update-action@v0.13.2
+        uses: fjogeleit/yaml-update-action@v0.17.0
         with:
           valueFile: 'backend-belajar-lintas-candice/overlays/prod/patches/deployment-api-patch.yaml'
           repository: <your-org>/<your-gitops-repo>
