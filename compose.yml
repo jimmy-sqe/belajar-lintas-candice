@@ -1,0 +1,310 @@
+services:
+  # boilerplate:subproject=golang,python,java axis=persistence option=postgres START
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      # boilerplate:subproject=golang axis=persistence option=postgres START
+      POSTGRES_DB: template_be_go
+      # boilerplate:subproject=golang axis=persistence option=postgres END
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - app-network
+  # boilerplate:subproject=golang,python,java axis=persistence option=postgres END
+
+  # boilerplate:subproject=golang,java axis=persistence option=mysql START
+  mysql:
+    image: mysql:8.0
+    container_name: mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: mysql
+      # boilerplate:subproject=golang axis=persistence option=mysql START
+      MYSQL_DATABASE: template_be_go
+      # boilerplate:subproject=golang axis=persistence option=mysql END
+      MYSQL_USER: mysql
+      MYSQL_PASSWORD: mysql
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-pmysql"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - app-network
+  # boilerplate:subproject=golang,java axis=persistence option=mysql END
+
+  # boilerplate:subproject=golang,java axis=persistence option=mongodb START
+  mongodb:
+    image: mongo:7
+    container_name: mongodb
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: mongo
+      MONGO_INITDB_ROOT_PASSWORD: mongo
+    ports:
+      - "27017:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - app-network
+  # boilerplate:subproject=golang,java axis=persistence option=mongodb END
+
+  # boilerplate:subproject=golang,python axis=cache option=redis START
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    command: redis-server --requirepass redispass
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "redispass", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - app-network
+  # boilerplate:subproject=golang,python axis=cache option=redis END
+
+  # boilerplate:subproject=golang axis=messaging option=rabbitmq START
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: rabbit
+      RABBITMQ_DEFAULT_PASS: rabbit
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks:
+      - app-network
+  # boilerplate:subproject=golang axis=messaging option=rabbitmq END
+
+  # boilerplate:subproject=golang,nextjs axis=storage option=minio START
+  minio:
+    image: minio/minio:latest
+    container_name: minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks:
+      - app-network
+  # boilerplate:subproject=golang,nextjs axis=storage option=minio END
+
+  # boilerplate:subproject=golang START
+  # One-shot init container: applies golang-migrate Up() against the
+  # configured SQL dialect (postgres). Reuses the backend-belajar-lintas-candice image
+  # with a command override (`backend-belajar-lintas-candice db:migrate`). Compose runs
+  # this once on `docker compose up backend-belajar-lintas-candice`, then waits for it
+  # to exit 0 before starting the seed step.
+  #
+  # NOTE: cmd/migrate.go currently hard-codes postgres. When mysql
+  # support lands there, broaden the axis marker below to include mysql.
+  # mongodb is schema-on-write — no migration runner.
+  # boilerplate:subproject=golang axis=persistence option=postgres START
+  backend-belajar-lintas-candice-migrate:
+    image: backend-belajar-lintas-candice
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["/backend", "db:migrate"]
+    environment:
+      APP_ENV: local
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: template_be_go
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - app-network
+  # boilerplate:subproject=golang axis=persistence option=postgres END
+
+  # One-shot init container: applies seed data after migrations land.
+  # Uses the same image with `backend-belajar-lintas-candice db:seed`. cmd/seed.go is
+  # dialect-aware (axis markers per dialect) and skips any dialect whose
+  # connection env is empty.
+  #
+  # NOTE: only postgres is wired here. mysql/mongodb dialects need a
+  # corresponding migration runner before their seeds can apply
+  # (mysql: cmd/migrate.go extension; mongodb: schema-on-write so
+  # seed alone is enough but no demo seeds are bundled yet). When those
+  # land, broaden the env block + depends_on accordingly with marker
+  # wraps `axis=persistence option=mysql` / `option=mongodb`.
+  # boilerplate:subproject=golang axis=persistence option=postgres START
+  backend-belajar-lintas-candice-seed:
+    image: backend-belajar-lintas-candice
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["/backend", "db:seed"]
+    environment:
+      APP_ENV: local
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: template_be_go
+    depends_on:
+      backend-belajar-lintas-candice-migrate:
+        condition: service_completed_successfully
+    restart: "no"
+    networks:
+      - app-network
+  # boilerplate:subproject=golang axis=persistence option=postgres END
+
+  backend-belajar-lintas-candice:
+    image: backend-belajar-lintas-candice
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      APP_ENV: local
+      HTTP_PORT: 8000
+      # boilerplate:subproject=golang axis=persistence option=postgres START
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: template_be_go
+      # boilerplate:subproject=golang axis=persistence option=postgres END
+      # boilerplate:subproject=golang axis=cache option=redis START
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: redispass
+      # boilerplate:subproject=golang axis=cache option=redis END
+      # boilerplate:subproject=golang axis=auth option=jwt START
+      JWT_SECRET: dev-only-secret-do-not-use-in-prod-32-chars
+      # Issuer + Audience claims not yet propagated by signer
+      # (adapter/token/jwt); blank values let verifier
+      # (adapter/auth/jwt) skip the check.
+      JWT_ISSUER: ""
+      JWT_AUDIENCE: ""
+      JWT_ACCESS_TTL_SEC: 3600
+      JWT_REFRESH_TTL_SEC: 86400
+      # boilerplate:subproject=golang axis=auth option=jwt END
+      # boilerplate:subproject=golang axis=rpc option=grpc START
+      GRPC_HOST: 0.0.0.0
+      GRPC_PORT: 50051
+      # boilerplate:subproject=golang axis=rpc option=grpc END
+      # boilerplate:subproject=golang axis=storage option=minio START
+      # Override the localhost endpoint baked into env/env.local so the
+      # container reaches the minio service over the compose network.
+      STORAGE_BACKEND: minio
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      MINIO_BUCKET: dev-bucket
+      MINIO_USE_SSL: "false"
+      # boilerplate:subproject=golang axis=storage option=minio END
+    ports:
+      - "8000:8000"
+      # boilerplate:subproject=golang axis=rpc option=grpc START
+      - "50051:50051"
+      # boilerplate:subproject=golang axis=rpc option=grpc END
+    depends_on:
+      backend-belajar-lintas-candice-seed:
+        condition: service_completed_successfully
+      # boilerplate:subproject=golang axis=cache option=redis START
+      redis:
+        condition: service_healthy
+      # boilerplate:subproject=golang axis=cache option=redis END
+      # boilerplate:subproject=golang axis=storage option=minio START
+      minio:
+        condition: service_healthy
+      # boilerplate:subproject=golang axis=storage option=minio END
+    # The final image is distroless (no shell/wget/curl), so the healthcheck
+    # runs the app binary's own `healthcheck` subcommand instead.
+    healthcheck:
+      test: ["CMD", "/backend", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    networks:
+      - app-network
+  # boilerplate:subproject=golang END
+
+  # boilerplate:subproject=nextjs START
+  frontend-belajar-lintas-candice:
+    image: frontend-belajar-lintas-candice
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        # HORIZON_KEY: npm auth token for @squantumengine/* private scope.
+        # Source: frontend/.env (see frontend/.env-example).
+        # Compose interpolates ${HORIZON_KEY} from that .env into the
+        # Dockerfile ARG; the build stage writes a transient .npmrc
+        # and removes it after pnpm install.
+        HORIZON_KEY: ${HORIZON_KEY}
+        # All NEXT_PUBLIC_* vars are build ARGs — Next.js bakes them into
+        # the browser bundle at build time. Changes require a full rebuild.
+        NEXT_PUBLIC_BACKEND_URL: ${NEXT_PUBLIC_BACKEND_URL}
+        NEXT_PUBLIC_RENDERING_MODE: ${NEXT_PUBLIC_RENDERING_MODE}
+        NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME}
+        # boilerplate:subproject=nextjs axis=mocking option=msw START
+        NEXT_PUBLIC_API_MOCKING: ${NEXT_PUBLIC_API_MOCKING}
+        # boilerplate:subproject=nextjs axis=mocking option=msw END
+        # boilerplate:subproject=nextjs axis=rendering option=csr START
+        NEXT_PUBLIC_ENCRYPTION_KEY: ${NEXT_PUBLIC_ENCRYPTION_KEY}
+        # boilerplate:subproject=nextjs axis=rendering option=csr END
+        # boilerplate:subproject=nextjs axis=auth option=jwt-refresh START
+        NEXT_PUBLIC_ENABLE_REFRESH_TOKEN: ${NEXT_PUBLIC_ENABLE_REFRESH_TOKEN}
+        # boilerplate:subproject=nextjs axis=auth option=jwt-refresh END
+    # Runtime env: read directly from frontend/.env so updates to server-
+    # side vars (AUTH_COOKIE_SECRET, etc.) only need `compose restart`,
+    # not a full rebuild. NEXT_PUBLIC_* vars are still baked at build
+    # time by next build — those DO need a rebuild when changed.
+    env_file:
+      - frontend/.env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+      # Override BACKEND_URL for server-side fetch via docker network
+      # (browser-side bundle is baked with the value from frontend/.env).
+      NEXT_PUBLIC_BACKEND_URL: http://backend-belajar-lintas-candice:8000
+    ports:
+      - "3000:3000"
+    # Use 127.0.0.1, not localhost: the standalone server binds IPv4
+    # (0.0.0.0) only, while localhost resolves to ::1 first inside Alpine,
+    # which would make the probe fail with "connection refused".
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    networks:
+      - app-network
+  # boilerplate:subproject=nextjs END
+
+networks:
+  app-network:
+    driver: bridge
